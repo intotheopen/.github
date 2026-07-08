@@ -123,3 +123,58 @@ docker compose up --build -d
 - Direct pushes to `main` are restricted. All modifications require an approved Pull Request.
 - **Features:** `feature/t[Task_ID]-short-slug`
 - **Fixes:** `fix/t[Task_ID]-short-slug`
+
+**How a single HTTP request travels through your unified EC2 instance, splitting into concurrent worker threads, and reassembling without blocking the main server thread:**
+```
++-----------------------------+
+                               |  User Clicks "Evaluate"     |
+                               |  (Next.js Frontend UI)      |
+                               +-----------------------------+
+                                              │
+                                              ▼
+                               +-----------------------------+
+                               |       FastAPI Server        |
+                               |   (api/v1/evaluate.py)      |
+                               +-----------------------------+
+                                              │
+                                              ▼
+                               +-----------------------------+
+                               |   LangGraph Orchestrator    |
+                               |   (StateGraph initialized)  |
+                               +-----------------------------+
+                                              │
+                                              ▼
+                               +-----------------------------+
+                               |     Predictor Agent         |
+                               |  (Calculates Base Score)    |
+                               +-----------------------------+
+                                              │
+        +-------------------------------------+-------------------------------------+
+        │                                     │                                     │
+   [ FAN-OUT: asyncio.gather() triggers all API calls concurrently ]                │
+        │                                     │                                     │
+        ▼                                     ▼                                     ▼
++----------------+                    +----------------+                    +----------------+
+|  SEO Agent     |                    |  Tone Agent    |                    |  Hook Agent    | 
+| (gpt-4o-mini)  |                    |   (gpt-4o)     |                    | (gpt-4o-mini)  |
+| Wait: ~1.5s    |                    | Wait: ~2.5s    |                    | Wait: ~1.0s    |
++----------------+                    +----------------+                    +----------------+
+        │                                     │                                     │
+        │                                     │                                     │
+        +-------------------------------------+-------------------------------------+
+                                              │
+   [ FAN-IN: Orchestrator waits for the slowest agent (~2.5s), then merges JSONs ]
+                                              │
+                                              ▼
+                               +-----------------------------+
+                               |     Synthesis Agents        |
+                               | (Maximizer, Counter, Purist)|
+                               |   Executes Concurrently     |
+                               +-----------------------------+
+                                              │
+                                              ▼
+                               +-----------------------------+
+                               |    JSON Payload Returned    |
+                               | (Or streamed via SSE to UI) |
+                               +-----------------------------+
+```
